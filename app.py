@@ -85,13 +85,27 @@ def _read_users_json() -> dict[str, Any]:
         return {}
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
+        if isinstance(data, dict):
+            if "users" in data and isinstance(data["users"], dict):
+                return data["users"]
+            return data
+        return {}
     except Exception:
         return {}
 
 
-def _write_users_json(data: dict[str, Any]) -> None:
-    Path(DB_PATH).write_text(json.dumps(data, indent=2), encoding="utf-8")
+def _write_users_json(users_map: dict[str, Any]) -> None:
+    p = Path(DB_PATH)
+    if p.exists():
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and "users" in raw and isinstance(raw["users"], dict):
+                raw["users"] = users_map
+                p.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+                return
+        except Exception:
+            pass
+    p.write_text(json.dumps(users_map, indent=2), encoding="utf-8")
 
 
 def _extract_crypto_preview(rec: dict[str, Any]) -> str:
@@ -419,7 +433,7 @@ def _html_page(
 
     user_options = "".join(f'<option value="{u}" {"selected" if u == tamper_user else ""}>{u}</option>' for u in user_list)
     if not user_options:
-        user_options = '<option value="">Belum ada akun terdaftar</option>'
+        user_options = '<option value="">Belum ada akun terdaftar (daftar dulu di Portal Akun)</option>'
 
     lab_html = f"""
     <div class="lab-grid">
@@ -911,11 +925,14 @@ def _html_page(
 class KeyVaultHandler(BaseHTTPRequestHandler):
     def _send_html(self, html: str, code: int = 200) -> None:
         raw = html.encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(raw)))
-        self.end_headers()
-        self.wfile.write(raw)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+        except (ConnectionResetError, BrokenPipeError):
+            return
 
     def _parse_post(self) -> dict[str, str]:
         length = int(self.headers.get("Content-Length", "0"))
@@ -1037,7 +1054,7 @@ class KeyVaultHandler(BaseHTTPRequestHandler):
 
             t0 = time.perf_counter()
             try:
-                ok = VAULT.verify_login(username, password)
+                ok, login_msg = VAULT.verify_login(username, password)
             except VaultSecurityError as exc:
                 self._send_html(
                     _html_page(
@@ -1065,13 +1082,12 @@ class KeyVaultHandler(BaseHTTPRequestHandler):
                     _html_page(
                         step_num=1,
                         username_val=username,
-                        status_msg="Username atau kata sandi salah.",
+                        status_msg=login_msg or "Username atau kata sandi salah.",
                         status_type="error",
                     )
                 )
                 return
 
-            # Sandi valid -> terbitkan 6 kode OTP random baru setiap kali masuk
             code = self._issue_otp(username)
             log_txt = (
                 f"Operasi: Verifikasi Sandi Argon2id + AES-256-GCM ({elapsed_ms:.2f} ms)\n"
@@ -1158,7 +1174,12 @@ class KeyVaultHandler(BaseHTTPRequestHandler):
                 cipher = vigenere_encrypt(plain, key)
                 if mode == "crack":
                     candidates = estimate_key_length(cipher, max_len=12)
-                    guessed_key, decrypted = crack_vigenere(cipher, max_len=12)
+                    best_len = candidates[0][0] if candidates else max(1, len(key))
+                    res = crack_vigenere(cipher, best_len)
+                    if isinstance(res, tuple) and len(res) >= 2:
+                        guessed_key, decrypted = res[0], res[1]
+                    else:
+                        guessed_key, decrypted = str(res), ""
                     analysis = (
                         f"Kandidat Panjang Kunci (IoC): {candidates[:3]}\n"
                         f"Perkiraan Kunci: {guessed_key}\n"
@@ -1179,12 +1200,13 @@ class KeyVaultHandler(BaseHTTPRequestHandler):
 
         if path == "/tamper":
             target_user = form.get("username", "").strip()
+            clean_user = target_user.strip().lower()
             users = _read_users_json()
             out = ""
-            if not target_user or target_user not in users or not isinstance(users[target_user], dict):
+            if not clean_user or clean_user not in users or not isinstance(users[clean_user], dict):
                 out = "Pilih akun yang sudah terdaftar terlebih dahulu."
             else:
-                rec = users[target_user]
+                rec = users[clean_user]
                 mutated_field = None
                 for k in ("ciphertext_b64", "ciphertext", "tag_b64", "nonce_b64", "hash"):
                     if isinstance(rec.get(k), str) and len(rec[k]) > 4:
@@ -1196,11 +1218,14 @@ class KeyVaultHandler(BaseHTTPRequestHandler):
                 if not mutated_field:
                     rec["tampered_probe"] = "corrupted"
                     mutated_field = "tampered_probe"
-                users[target_user] = rec
+                users[clean_user] = rec
                 _write_users_json(users)
                 try:
-                    VAULT.verify_login(target_user, "dummy_check")
-                    out = f"Peringatan: perubahan pada '{mutated_field}' belum terdeteksi."
+                    ok_check, msg_check = VAULT.verify_login(clean_user, "dummy_check")
+                    if not ok_check:
+                        out = f"Perubahan pada '{mutated_field}' tidak terdeteksi sebagai VaultSecurityError (hasil: {msg_check})."
+                    else:
+                        out = f"Peringatan: perubahan pada '{mutated_field}' belum terdeteksi."
                 except VaultSecurityError as exc:
                     out = f"Berhasil mendeteksi manipulasi ({mutated_field})! Pesan: {exc}"
                 except Exception as exc:
@@ -1209,7 +1234,7 @@ class KeyVaultHandler(BaseHTTPRequestHandler):
             self._send_html(
                 _html_page(
                     active_tab="lab",
-                    tamper_user=target_user,
+                    tamper_user=clean_user,
                     tamper_output=out,
                 )
             )
@@ -1221,8 +1246,18 @@ class KeyVaultHandler(BaseHTTPRequestHandler):
         return
 
 
+class QuietThreadingHTTPServer(ThreadingHTTPServer):
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        import sys
+
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
+
+
 def main() -> None:
-    server = ThreadingHTTPServer((BIND_HOST, PORT), KeyVaultHandler)
+    server = QuietThreadingHTTPServer((BIND_HOST, PORT), KeyVaultHandler)
     print(f"KeyVault berjalan di http://127.0.0.1:{PORT} (LAN: http://{PUBLIC_HOST}:{PORT})")
     try:
         server.serve_forever()

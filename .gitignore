@@ -1,8 +1,6 @@
-@"
+.env
 __pycache__/
 *.pyc
 .venv/
-venv/
-vault_database.json
-.env
-"@ | Out-File -Encoding utf8 .gitignore
+vault_users.json
+demo_vault_users.json

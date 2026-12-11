@@ -1,6 +1,7 @@
-.env
-__pycache__/
-*.pyc
 .venv/
-vault_users.json
+venv/
+__pycache__/
+*.py[cod]
+.env
 demo_vault_users.json
+.DS_Store

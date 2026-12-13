@@ -54,6 +54,10 @@ def estimate_key_length(ciphertext: str, max_len: int = 12) -> list[tuple[int, f
         scores.append((k, round(avg_ic, 4)))
     return sorted(scores, key=lambda x: x[1], reverse=True)
 
+def select_key_length(scores: list[tuple[int, float]], tolerance: float = 0.85) -> int:
+    best = max(score for _, score in scores)
+    return min(k for k, score in scores if score >= tolerance * best)
+
 
 def crack_vigenere(ciphertext: str, key_len: int) -> tuple[str, str]:
     clean = _clean_text(ciphertext)
@@ -93,7 +97,7 @@ if __name__ == "__main__":
     secret_key = "KUNCI"
     cipher = vigenere_encrypt(sample_plain, secret_key)
     top_candidates = estimate_key_length(cipher, max_len=10)[:3]
-    best_len = top_candidates[0][0] if top_candidates else len(secret_key)
+    best_len = select_key_length(estimate_key_length(cipher, max_len=10)) if top_candidates else len(secret_key)
     guessed_key, guessed_plain = crack_vigenere(cipher, key_len=best_len)
 
     print("Ciphertext             :", cipher)

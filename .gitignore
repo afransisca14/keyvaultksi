@@ -5,3 +5,4 @@ __pycache__/
 .env
 demo_vault_users.json
 .DS_Store
+.vscode/

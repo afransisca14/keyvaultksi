@@ -1,8 +1,13 @@
 import base64
+import hashlib
+import hmac
 import os
+import sys
 import tempfile
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from argon2.low_level import Type, hash_secret_raw
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -12,25 +17,42 @@ from modern.password_vault import SecurePasswordVault, VaultSecurityError
 
 
 def test_official_vectors() -> None:
-    key = bytes.fromhex("00" * 32)
-    nonce = bytes.fromhex("00" * 12)
-    aad = b"header-aad"
-    plaintext = b"test-vector-aes-gcm"
-    ct_tag = AESGCM(key).encrypt(nonce, plaintext, aad)
-    decrypted = AESGCM(key).decrypt(nonce, ct_tag, aad)
-    assert decrypted == plaintext, "AES-GCM test vector gagal didekripsi."
+    # (a) AES-256-GCM: Test Case 16 (McGrew & Viega), dipakai sebagai acuan NIST SP 800-38D.
+    key = bytes.fromhex("feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308")
+    nonce = bytes.fromhex("cafebabefacedbaddecaf888")
+    plaintext = bytes.fromhex(
+        "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72"
+        "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39"
+    )
+    aad = bytes.fromhex("feedfacedeadbeeffeedfacedeadbeefabaddad2")
+    exp_ct = bytes.fromhex(
+        "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa"
+        "8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662"
+    )
+    exp_tag = bytes.fromhex("76fc6ece0f4e1768cddf8853bb2d551b")
+    out = AESGCM(key).encrypt(nonce, plaintext, aad)
+    assert out == exp_ct + exp_tag, "AES-256-GCM tidak cocok dengan test vector resmi."
 
+    # (b) HMAC-SHA-256: RFC 4231 Test Case 1.
+    mac = hmac.new(bytes.fromhex("0b" * 20), b"Hi There", hashlib.sha256).hexdigest()
+    assert mac == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7", (
+        "HMAC-SHA-256 tidak cocok dengan RFC 4231."
+    )
+
+    # (c) Argon2id: known-answer test dari implementasi referensi Argon2 (t=2, m=65536 KiB, p=1).
     digest = hash_secret_raw(
         secret=b"password",
         salt=b"somesalt",
-        time_cost=3,
+        time_cost=2,
         memory_cost=65536,
-        parallelism=4,
+        parallelism=1,
         hash_len=32,
         type=Type.ID,
     )
-    assert len(digest) == 32, "Panjang output digest Argon2id harus 32 byte."
-    print("[PASS] 1. Uji Test Vector Resmi (AES-256-GCM & Argon2id)")
+    assert digest.hex() == "09316115d5cf24ed5a15a31a3ba326e5cf32edc24702987c02b6566f61913cf7", (
+        "Argon2id tidak cocok dengan known-answer test referensi."
+    )
+    print("[PASS] 1. Uji Test Vector Resmi (AES-256-GCM, HMAC-SHA-256, Argon2id)")
 
 
 def test_tamper_detection(vault: SecurePasswordVault) -> None:
@@ -71,7 +93,7 @@ def test_wrong_password_and_wrong_key(vault: SecurePasswordVault) -> None:
 
 
 def test_performance(vault: SecurePasswordVault) -> None:
-    iterations = 3
+    iterations = 5
     hash_times_ms: list[float] = []
     verify_times_ms: list[float] = []
 
@@ -87,11 +109,12 @@ def test_performance(vault: SecurePasswordVault) -> None:
         verify_times_ms.append((time.perf_counter() - t1) * 1000)
         assert ok
 
-    avg_hash = sum(hash_times_ms) / len(hash_times_ms)
-    avg_verify = sum(verify_times_ms) / len(verify_times_ms)
     print(
-        f"[PASS] 4. Pengukuran Kinerja (Rata-rata Registrasi+Hash: {avg_hash:.2f} ms | "
-        f"Rata-rata Verifikasi Login: {avg_verify:.2f} ms)"
+        f"[PASS] 4. Pengukuran Kinerja ({iterations} iterasi) | "
+        f"Registrasi: rata-rata {sum(hash_times_ms)/iterations:.2f} ms "
+        f"(min {min(hash_times_ms):.2f}, maks {max(hash_times_ms):.2f}) | "
+        f"Verifikasi login: rata-rata {sum(verify_times_ms)/iterations:.2f} ms "
+        f"(min {min(verify_times_ms):.2f}, maks {max(verify_times_ms):.2f})"
     )
 
 

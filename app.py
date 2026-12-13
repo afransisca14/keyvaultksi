@@ -11,8 +11,9 @@ from pathlib import Path
 from typing import Any
 
 import qrcode
+from streamlit import space
 
-from classical.vigenere_cipher import crack_vigenere, estimate_key_length, vigenere_encrypt
+from classical.vigenere_cipher import crack_vigenere, estimate_key_length, vigenere_encrypt, select_key_length
 from modern.password_vault import SecurePasswordVault, VaultSecurityError
 
 BIND_HOST = "0.0.0.0"
@@ -117,7 +118,7 @@ def _extract_crypto_preview(rec: dict[str, Any]) -> str:
 def _render_qr_svg(payload: str) -> str:
     qr = qrcode.QRCode(
         version=None,
-        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        error_correction=qrcode.constants.ERROR_CORRECT_M, # type: ignore
         box_size=4,
         border=3,
     )
@@ -307,7 +308,7 @@ def _html_page(
     crypto_log: str = "",
     logged_in_user: str = "",
     active_device_code: str = "",
-    vigenere_plain: str = "INFORMASI RAHASIA KEAMANAN SISTEM INFORMASI",
+    vigenere_plain: str = "SISTEM PENYIMPANAN KATA SANDI MODERN MELINDUNGI DATA KREDENSIAL PENGGUNA MENGGUNAKAN STANDAR KRIPTOGRAFI KUAT SEPERTI ALGORITMA ARGON2ID SERTA ENKRIPSI TERAUTENTIKASI UNTUK MENCEGAH KEBOCORAN DATA RAHASIA PADA JARINGAN PERUSAHAAN DAN MENJAMIN KEUTUHAN INFORMASI SETIAP AKUN TERDAFTAR DI DALAM BASIS DATA APLIKASI",
     vigenere_key: str = "KUNCISANDI",
     vigenere_cipher: str = "",
     vigenere_analysis: str = "",
@@ -856,6 +857,10 @@ def _html_page(
       border: 1px solid #e2e8f0;
       font-size: 13px;
     }}
+    .result-box code, .result-box pre {{
+  white-space: pre-wrap;
+  word-break: break-all;
+    }}
     .info-grid {{
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -1174,7 +1179,7 @@ class KeyVaultHandler(BaseHTTPRequestHandler):
                 cipher = vigenere_encrypt(plain, key)
                 if mode == "crack":
                     candidates = estimate_key_length(cipher, max_len=12)
-                    best_len = candidates[0][0] if candidates else max(1, len(key))
+                    best_len = select_key_length(candidates) if candidates else max(1, len(key))
                     res = crack_vigenere(cipher, best_len)
                     if isinstance(res, tuple) and len(res) >= 2:
                         guessed_key, decrypted = res[0], res[1]

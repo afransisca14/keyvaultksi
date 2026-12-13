@@ -34,18 +34,18 @@ class SecurePasswordVault:
         self.db_path = Path(resolved_db)
 
         if pepper_key is None:
-            pepper_hex = os.getenv("VAULT_PEPPER_HEX", "").strip()
+            pepper_hex = os.getenv("VAULT_PEPPER_KEY", "").strip()
             if len(pepper_hex) != 64:
                 raise VaultSecurityError(
-                    "VAULT_PEPPER_HEX tidak ditemukan atau panjangnya bukan 32 byte (64 hex)."
+                    "VAULT_PEPPER_KEY tidak ditemukan atau panjangnya bukan 32 byte (64 hex)."
                 )
             pepper_key = bytes.fromhex(pepper_hex)
 
         if aes_key is None:
-            aes_hex = os.getenv("VAULT_AES_KEY_HEX", "").strip()
+            aes_hex = os.getenv("VAULT_AES_KEY", "").strip()
             if len(aes_hex) != 64:
                 raise VaultSecurityError(
-                    "VAULT_AES_KEY_HEX tidak ditemukan atau panjangnya bukan 32 byte (64 hex)."
+                    "VAULT_AES_KEY tidak ditemukan atau panjangnya bukan 32 byte (64 hex)."
                 )
             aes_key = bytes.fromhex(aes_hex)
 

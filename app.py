@@ -5,14 +5,15 @@ import os
 import secrets
 import socket
 import time
+import html
+import re
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-
+import base64
 import qrcode
-from streamlit import space
-
+from streamlit import form
 from classical.vigenere_cipher import crack_vigenere, estimate_key_length, vigenere_encrypt, select_key_length
 from modern.password_vault import SecurePasswordVault, VaultSecurityError
 
@@ -202,8 +203,7 @@ def _otp_mobile_page(username: str, code: str, expires_in: int, is_active: bool 
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>KeyVault OTP — {username}</title>
-  <style>
+  <title>KeyVault OTP — {html.escape(username)}</title>  <style>
     * {{ box-sizing: border-box; }}
     body {{
       margin: 0;
@@ -278,8 +278,7 @@ def _otp_mobile_page(username: str, code: str, expires_in: int, is_active: bool 
   <div class="box">
     <div class="tag">KEYVAULT AUTHENTICATOR</div>
     <h1>Kode OTP 6 Digit</h1>
-    <p>Akun: <strong>{username}</strong> &middot; Berlaku ~{max(0, expires_in)} dtk</p>
-    <div id="otpVal" class="otp-code">{code}</div>
+    <p>Akun: <strong>{html.escape(username)}</strong> &middot; Berlaku ~{max(0, expires_in)} dtk</p>    <div id="otpVal" class="otp-code">{code}</div>
     <button type="button" onclick="copyOtp()">Salin Kode (Tempel ke Notes HP)</button>
     <div id="copiedMsg" class="note">Kode siap disalin ke Notes HP atau dimasukkan di layar utama. (u={safe_user}&amp;c={safe_code})</div>
   </div>
@@ -318,6 +317,16 @@ def _html_page(
     users_data = _read_users_json()
     user_list = sorted(users_data.keys())
 
+    esc_user = html.escape(username_val)
+    esc_pass = html.escape(password_val)
+    esc_logged = html.escape(logged_in_user)
+    esc_status = html.escape(status_msg)
+    esc_log = html.escape(crypto_log)
+    esc_vplain = html.escape(vigenere_plain)
+    esc_vkey = html.escape(vigenere_key)
+    esc_vcipher = html.escape(vigenere_cipher)
+    esc_vanalysis = html.escape(vigenere_analysis)
+    esc_tamper = html.escape(tamper_output)
     step1_cls = "step-pill active" if step_num == 1 else ("step-pill done" if step_num > 1 else "step-pill")
     step2_cls = "step-pill active" if step_num == 2 else ("step-pill done" if step_num > 2 else "step-pill")
     step3_cls = "step-pill active" if step_num == 3 else "step-pill"
@@ -333,7 +342,7 @@ def _html_page(
         device_badge = '<span class="dev-badge active">OTP Aktif</span>'
         device_desc = f"Scan QR dengan HP untuk melihat 6 kode OTP akun <strong>{username_val}</strong>:"
         code_box = '<div class="code-display pending-code">MENUNGGU 6 KODE</div>'
-        device_hint = f'Scan QR ke <code>{qr_url}</code> lalu ketik 6 kode OTP-nya di form kiri.'
+        device_hint = 'Scan QR dengan kamera HP lalu ketik 6 kode OTP-nya di form kiri.'
     elif step_num == 3 and logged_in_user:
         device_badge = '<span class="dev-badge verified">Terverifikasi</span>'
         device_desc = f"OTP &amp; sesi terverifikasi untuk akun <strong>{logged_in_user}</strong>."
@@ -432,7 +441,7 @@ def _html_page(
         </div>
         """
 
-    user_options = "".join(f'<option value="{u}" {"selected" if u == tamper_user else ""}>{u}</option>' for u in user_list)
+    user_options = "".join(f'<option value="{html.escape(u)}" {"selected" if u == tamper_user else ""}>{html.escape(u)}</option>' for u in user_list)
     if not user_options:
         user_options = '<option value="">Belum ada akun terdaftar (daftar dulu di Portal Akun)</option>'
 
@@ -985,6 +994,9 @@ class KeyVaultHandler(BaseHTTPRequestHandler):
         form = self._parse_post()
         path = self.path
 
+        if "username" in form:
+            form["username"] = re.sub(r"[^A-Za-z0-9_.-]", "", form["username"])
+
         if path == "/switch-tab":
             tab = form.get("tab", "portal")
             self._send_html(_html_page(active_tab=tab))
@@ -1151,7 +1163,7 @@ class KeyVaultHandler(BaseHTTPRequestHandler):
                 )
                 return
 
-            pending["verified"] = True
+            PENDING_OTPS.pop(username, None)
             log_txt = (
                 f"Operasi: Verifikasi 6 Kode OTP + Sesi Brankas\n"
                 f"Username: {username}\n"
@@ -1215,9 +1227,9 @@ class KeyVaultHandler(BaseHTTPRequestHandler):
                 mutated_field = None
                 for k in ("ciphertext_b64", "ciphertext", "tag_b64", "nonce_b64", "hash"):
                     if isinstance(rec.get(k), str) and len(rec[k]) > 4:
-                        s = rec[k]
-                        flip_char = "A" if s[-2] != "A" else "B"
-                        rec[k] = s[:-2] + flip_char + s[-1]
+                        raw = bytearray(base64.b64decode(rec[k]))
+                        raw[-1] ^= 0x01
+                        rec[k] = base64.b64encode(raw).decode()
                         mutated_field = k
                         break
                 if not mutated_field:
